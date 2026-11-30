@@ -4,9 +4,11 @@
 #include <qstring.h>
 
 #include "../core/plugin.hpp"
+#include "../core/popupanchor.hpp"
 #include "../window/proxywindow.hpp"
 #include "input_mask.hpp"
 #include "panel_window.hpp"
+#include "popup_positioner.hpp"
 
 namespace {
 
@@ -18,6 +20,7 @@ class WindowsPlugin: public QsEnginePlugin {
 	void init() override {
 		WinPanelWindow::installNativeEventFilter();
 		ProxyWindowBase::applyInputMask = &qs::windows::applyInputMask;
+		PopupPositioner::setInstance(new WinPopupPositioner());
 	}
 
 	void registerTypes() override {

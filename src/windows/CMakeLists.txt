@@ -8,6 +8,7 @@ qt_add_library(quickshell-windows STATIC
 	backdrop.cpp
 	wallpaper_blur.cpp
 	input_mask.cpp
+	popup_positioner.cpp
 	power.cpp
 	audio.cpp
 	media.cpp
