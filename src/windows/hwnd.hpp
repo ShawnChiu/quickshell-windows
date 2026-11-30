@@ -25,6 +25,17 @@ public:
 	Q_INVOKABLE static bool close(qint64 hwnd);
 	/// The id of the process that owns the window, or 0 if there is no such window.
 	Q_INVOKABLE static qint32 processId(qint64 hwnd);
+	/// Fades the whole window to `opacity`, from 0 to 1, as a layered window
+	/// ([SetLayeredWindowAttributes]). A window faded once stays layered at 1, since making it
+	/// layered again on the next fade makes some windows flash.
+	///
+	/// Returns false for a window that is layered by its own program, which then draws its own
+	/// alpha, and for one Windows refuses, such as a window of an elevated program. Faded windows
+	/// are restored when Quickshell exits. A window a crashed instance left faded is still
+	/// recognized, so it can be faded or set back to 1.
+	///
+	/// [SetLayeredWindowAttributes]: https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes
+	Q_INVOKABLE static bool setOpacity(qint64 hwnd, qreal opacity);
 };
 
 } // namespace qs::windows
