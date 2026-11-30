@@ -31,6 +31,11 @@ media, the system tray and notifications.
 - [src/windows/module.md](../src/windows/module.md) and the headers in
   [src/windows](../src/windows): how to use `Quickshell.Windows`.
 
+## Installing
+
+Download the zip from the latest [release](https://github.com/ShawnChiu/quickshell-windows/releases),
+extract it and add its `bin` folder to `PATH`. To build it yourself instead, see below.
+
 ## Building
 
 Install the tools below, and Qt 6.8 or newer for MSVC 2022 64-bit with Qt Shader Tools from the
@@ -60,15 +65,13 @@ cmake --preset windows -DCMAKE_PREFIX_PATH=C:/Qt/<version>/msvc2022_64
 cmake --build build
 ```
 
-To run `build\qs.exe` in place, put Qt's `bin` on `PATH`, or use the install script below.
-
-## Installing
+To run `build\qs.exe` in place, put Qt's `bin` on `PATH`. To install the build instead:
 
 ```powershell
 scripts\install-windows.ps1
 ```
 
-Installs the build into `%LOCALAPPDATA%\Programs\quickshell`, copies Qt's runtime beside it and
+This installs it into `%LOCALAPPDATA%\Programs\quickshell`, copies Qt's runtime beside it and
 adds its `bin` to the user `PATH`, so `qs` runs without a build environment. `-Prefix` changes
 the location and `-NoPath` leaves `PATH` alone. It does not build.
 

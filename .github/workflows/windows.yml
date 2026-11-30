@@ -35,3 +35,69 @@ jobs:
           cmake --preset windows-lint "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./scripts/lint-windows.ps1
+
+  release:
+    name: Release
+    needs: lint
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          $version = (Get-Content .github/llvm-version -Raw).Trim()
+          $installer = "$env:RUNNER_TEMP\llvm.exe"
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-win64.exe" -OutFile $installer
+          7z x -y "-o$env:RUNNER_TEMP\llvm" $installer | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.3'
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP\llvm\bin;$env:PATH"
+          cmake --preset windows "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DDISTRIBUTOR=GitHub Actions ($env:GITHUB_REPOSITORY)"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package
+        id: package
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:GITHUB_SHA.Substring(0, 7) }
+          $name = "quickshell-$version-windows-x64"
+          $dir = "$env:RUNNER_TEMP\package\$name"
+          ./scripts/install-windows.ps1 -Prefix $dir -NoPath
+          Copy-Item LICENSE, LICENSE-GPL $dir
+          Compress-Archive -Path $dir -DestinationPath "$env:RUNNER_TEMP\$name.zip"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "zip=$env:RUNNER_TEMP\$name.zip" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.zip }}
+          compression-level: 0
+
+      # A draft, so the notes are written before it is published.
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME '${{ steps.package.outputs.zip }}' --draft --verify-tag --title $env:GITHUB_REF_NAME --notes ''
+          if ($LASTEXITCODE -ne 0) { exit 1 }
