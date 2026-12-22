@@ -1,6 +1,5 @@
 #include "window_rects.hpp"
 
-#include <dwmapi.h>
 #include <qcontainerfwd.h>
 #include <qlist.h>
 #include <qnamespace.h>
@@ -14,98 +13,9 @@
 #include <windows.h>
 
 #include "../core/qmlscreen.hpp"
+#include "foreign_window.hpp"
 
 namespace qs::windows {
-
-namespace {
-
-// One pair of hooks for every tracker in the process, installed while any tracker exists.
-QList<WindowRects*>& trackers() {
-	static QList<WindowRects*> list; // NOLINT
-	return list;
-}
-
-HWINEVENTHOOK objectHook = nullptr;   // NOLINT
-HWINEVENTHOOK minimizeHook = nullptr; // NOLINT
-
-void CALLBACK onWinEvent(
-    HWINEVENTHOOK /*hook*/,
-    DWORD /*event*/,
-    HWND hwnd,
-    LONG idObject,
-    LONG idChild,
-    DWORD /*thread*/,
-    DWORD /*time*/
-) {
-	if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
-
-	auto handle = reinterpret_cast<quintptr>(hwnd); // NOLINT
-	for (auto* tracker: trackers()) {
-		if (tracker->tracks(handle)) tracker->scheduleUpdate();
-	}
-}
-
-void installHooks() {
-	if (objectHook) return;
-
-	// EVENT_OBJECT_DESTROY through EVENT_OBJECT_UNCLOAKED covers show, hide, location changes
-	// and cloaking. Out of context, so the callback runs on this thread's message loop.
-	objectHook = SetWinEventHook(
-	    EVENT_OBJECT_DESTROY,
-	    EVENT_OBJECT_UNCLOAKED,
-	    nullptr,
-	    onWinEvent,
-	    0,
-	    0,
-	    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
-	);
-
-	minimizeHook = SetWinEventHook(
-	    EVENT_SYSTEM_MINIMIZESTART,
-	    EVENT_SYSTEM_MINIMIZEEND,
-	    nullptr,
-	    onWinEvent,
-	    0,
-	    0,
-	    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
-	);
-}
-
-void removeHooks() {
-	if (objectHook) UnhookWinEvent(objectHook);
-	if (minimizeHook) UnhookWinEvent(minimizeHook);
-	objectHook = nullptr;
-	minimizeHook = nullptr;
-}
-
-bool shown(HWND hwnd) {
-	if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
-
-	DWORD cloaked = 0;
-	DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-	return cloaked == 0;
-}
-
-// GetWindowRect includes the invisible resize borders around a Windows 10+ frame.
-RECT frameBounds(HWND hwnd) {
-	RECT rect {};
-	if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect)))) {
-		GetWindowRect(hwnd, &rect);
-	}
-	return rect;
-}
-
-} // namespace
-
-WindowRects::WindowRects(QObject* parent): QObject(parent) {
-	if (trackers().isEmpty()) installHooks();
-	trackers().append(this);
-}
-
-WindowRects::~WindowRects() {
-	trackers().removeOne(this);
-	if (trackers().isEmpty()) removeHooks();
-}
 
 void WindowRects::setWindows(const QVariantList& windows) {
 	if (windows == this->mWindows) return;
@@ -143,6 +53,10 @@ void WindowRects::setScreen(QuickshellScreenInfo* screen) {
 	this->scheduleUpdate();
 }
 
+void WindowRects::onWindowChanged(quintptr hwnd) {
+	if (this->handles.contains(hwnd)) this->scheduleUpdate();
+}
+
 void WindowRects::scheduleUpdate() {
 	if (this->updateQueued) return;
 	this->updateQueued = true;
@@ -169,15 +83,14 @@ void WindowRects::update() {
 		auto scale = qscreen->devicePixelRatio();
 
 		for (auto handle: this->handles) {
-			auto* hwnd = reinterpret_cast<HWND>(handle); // NOLINT
-			if (!shown(hwnd)) continue;
+			if (!windowShown(handle)) continue;
 
-			auto rect = frameBounds(hwnd);
+			auto frame = windowFrame(handle);
 			rects.append(QRectF(
-			    static_cast<qreal>(rect.left - info.rcMonitor.left) / scale,
-			    static_cast<qreal>(rect.top - info.rcMonitor.top) / scale,
-			    static_cast<qreal>(rect.right - rect.left) / scale,
-			    static_cast<qreal>(rect.bottom - rect.top) / scale
+			    static_cast<qreal>(frame.left() - info.rcMonitor.left) / scale,
+			    static_cast<qreal>(frame.top() - info.rcMonitor.top) / scale,
+			    static_cast<qreal>(frame.width()) / scale,
+			    static_cast<qreal>(frame.height()) / scale
 			));
 		}
 	}

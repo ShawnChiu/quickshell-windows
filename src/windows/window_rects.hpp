@@ -10,6 +10,7 @@
 #include <qvariant.h>
 
 #include "../core/qmlscreen.hpp"
+#include "foreign_window.hpp"
 
 namespace qs::windows {
 
@@ -47,7 +48,9 @@ namespace qs::windows {
 ///
 /// [SetWinEventHook]: https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwineventhook
 /// [DWMWA_EXTENDED_FRAME_BOUNDS]: https://learn.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
-class WindowRects: public QObject {
+class WindowRects
+    : public QObject
+    , private WindowListener {
 	Q_OBJECT;
 	QML_ELEMENT;
 	// clang-format off
@@ -60,9 +63,7 @@ class WindowRects: public QObject {
 	// clang-format on
 
 public:
-	explicit WindowRects(QObject* parent = nullptr);
-	~WindowRects() override;
-	Q_DISABLE_COPY_MOVE(WindowRects);
+	explicit WindowRects(QObject* parent = nullptr): QObject(parent) {}
 
 	[[nodiscard]] QVariantList windows() const { return this->mWindows; }
 	void setWindows(const QVariantList& windows);
@@ -72,15 +73,14 @@ public:
 
 	[[nodiscard]] QList<QRectF> rects() const { return this->mRects; }
 
-	[[nodiscard]] bool tracks(quintptr hwnd) const { return this->handles.contains(hwnd); }
-	void scheduleUpdate();
-
 signals:
 	void windowsChanged();
 	void screenChanged();
 	void rectsChanged();
 
 private:
+	void onWindowChanged(quintptr hwnd) override;
+	void scheduleUpdate();
 	void update();
 
 	QVariantList mWindows;
