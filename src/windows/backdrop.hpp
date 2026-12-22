@@ -3,6 +3,7 @@
 #include <memory>
 
 #include <qcoreevent.h>
+#include <qlist.h>
 #include <qobject.h>
 #include <qpointer.h>
 #include <qregion.h>
@@ -12,6 +13,14 @@
 #include <qwindow.h>
 
 namespace qs::windows {
+
+// A rounded rect of a backdrop's region in device pixels, drawn antialiased.
+struct RoundedRect {
+	QRect rect;
+	qreal radius = 0;
+
+	bool operator==(const RoundedRect& other) const = default;
+};
 
 // A window of its own, kept just below a Qt window, that blurs what is behind the region with
 // Windows.UI.Composition. The Qt window can't host the blur: Qt composes it with
@@ -30,7 +39,9 @@ public:
 	static BlurBackdrop* forWindow(QWindow* window);
 
 	// The region in device pixels, relative to the window. Empty hides the backdrop.
-	void setRegion(const QRegion& region);
+	// `rounded`, when not empty, is the same region as rounded rects, and is drawn in its place
+	// so round corners are antialiased instead of stepped.
+	void setRegion(const QRegion& region, const QList<RoundedRect>& rounded = {});
 	// Standard deviation of the blur in device pixels.
 	void setRadius(qreal radius);
 	void setSaturation(qreal saturation);
@@ -68,6 +79,7 @@ private:
 	QWindow* window;
 	QPointer<QObject> owner;
 	QRegion region;
+	QList<RoundedRect> rounded;
 	qreal radius = 0;
 	qreal saturation = 1;
 	bool xray = false;

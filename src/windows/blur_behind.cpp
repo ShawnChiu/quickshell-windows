@@ -1,9 +1,14 @@
 #include "blur_behind.hpp"
+#include <algorithm>
+#include <cmath>
 
 #include <qcolor.h>
+#include <qlist.h>
 #include <qnamespace.h>
 #include <qnumeric.h>
 #include <qobject.h>
+#include <qqmllist.h>
+#include <qquickitem.h>
 #include <qquickwindow.h>
 #include <qrect.h>
 #include <qregion.h>
@@ -32,6 +37,59 @@ QRegion scaleRegion(const QRegion& region, qreal scale) {
 	}
 
 	return scaled;
+}
+
+// The region as rounded rects in device pixels, for a union of rects that each round all four
+// corners alike. False for anything else, which is then drawn from its QRegion.
+bool roundedRects(PendingRegion* region, qreal scale, QList<RoundedRect>& out) {
+	if (region->mIntersection != Intersection::Combine) return false;
+
+	if (!region->empty()) {
+		auto radius = region->topLeftRadius();
+		if (region->mShape != RegionShape::Rect || region->topRightRadius() != radius
+		    || region->bottomLeftRadius() != radius || region->bottomRightRadius() != radius)
+		{
+			return false;
+		}
+
+		// As PendingRegion::build places it.
+		QRect rect;
+		if (auto* item = region->property("item").value<QQuickItem*>()) {
+			auto origin = item->mapToScene(QPointF(0, 0));
+			auto extent = item->mapToScene(QPointF(item->width(), item->height()));
+			rect = QRect(
+			    static_cast<int>(origin.x()),
+			    static_cast<int>(origin.y()),
+			    static_cast<int>(std::ceil(extent.x() - origin.x())),
+			    static_cast<int>(std::ceil(extent.y() - origin.y()))
+			);
+		} else {
+			rect = QRect(
+			    region->property("x").toInt(),
+			    region->property("y").toInt(),
+			    region->property("width").toInt(),
+			    region->property("height").toInt()
+			);
+		}
+
+		if (!rect.isEmpty()) {
+			// Edges as scaleRegion scales them, so the rects match the region.
+			auto left = qRound(rect.left() * scale);
+			auto top = qRound(rect.top() * scale);
+			auto right = qRound((rect.right() + 1) * scale);
+			auto bottom = qRound((rect.bottom() + 1) * scale);
+			auto scaled = QRect(left, top, right - left, bottom - top);
+			auto half = std::min(scaled.width(), scaled.height()) / 2.0;
+			out.append({.rect = scaled, .radius = std::min(std::max(radius, 0) * scale, half)});
+		}
+	}
+
+	auto children = region->regions();
+	for (qsizetype i = 0; i < children.count(&children); i++) {
+		if (!roundedRects(children.at(&children, i), scale, out)) return false;
+	}
+
+	return true;
 }
 
 } // namespace
@@ -148,9 +206,14 @@ void BlurBehind::onWindowPolished() {
 	auto scale = this->mWindow->devicePixelRatio();
 
 	QRegion region;
+	QList<RoundedRect> rounded;
 	if (this->mRegion) {
 		region = this->mRegion->applyTo(QRect(0, 0, this->mWindow->width(), this->mWindow->height()));
 		region = scaleRegion(region, scale);
+
+		auto round = roundedRects(this->mRegion, scale, rounded)
+		          && std::ranges::any_of(rounded, [](const auto& r) { return r.radius > 0; });
+		if (!round) rounded.clear();
 	}
 
 	if (!backdrop) backdrop = BlurBackdrop::forWindow(this->mWindow);
@@ -159,7 +222,7 @@ void BlurBehind::onWindowPolished() {
 	backdrop->setSaturation(this->mSaturation);
 	backdrop->setXray(this->mXray);
 	backdrop->setTint(this->mTint.rgba());
-	backdrop->setRegion(region);
+	backdrop->setRegion(region, rounded);
 }
 
 void BlurBehind::onWindowConnected() {

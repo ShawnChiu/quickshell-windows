@@ -8,6 +8,7 @@
 #include <windows.graphics.effects.interop.h>
 #include <windows.ui.composition.interop.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
@@ -31,6 +32,7 @@
 #include <qcoreevent.h>
 #include <qevent.h>
 #include <qhash.h>
+#include <qlist.h>
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qnamespace.h>
@@ -231,6 +233,8 @@ struct BlurBackdrop::Native {
 	wuc::CompositionVisualSurface surface {nullptr};
 	wuc::CompositionColorBrush white {nullptr};
 	std::vector<wuc::SpriteVisual> rects;
+	wuc::ShapeVisual rounded {nullptr};
+	std::vector<wuc::CompositionSpriteShape> roundedShapes;
 
 	// The xray brush, showing the part of its monitor's blurred wallpaper under the window.
 	wuc::CompositionSurfaceBrush xrayBrush {nullptr};
@@ -336,9 +340,10 @@ BlurBackdrop* BlurBackdrop::forWindow(QWindow* window) {
 	return new BlurBackdrop(window);
 }
 
-void BlurBackdrop::setRegion(const QRegion& region) {
-	if (region == this->region) return;
+void BlurBackdrop::setRegion(const QRegion& region, const QList<RoundedRect>& rounded) {
+	if (region == this->region && rounded == this->rounded) return;
 	this->region = region;
+	this->rounded = rounded;
 
 	if (!region.isEmpty()) this->ensureCreated();
 	this->updateShape();
@@ -491,6 +496,8 @@ void BlurBackdrop::ensureCreated() {
 		    winrt::Windows::UI::Color {.A = 255, .R = 255, .G = 255, .B = 255}
 		);
 		n->shape = compositor.CreateContainerVisual();
+		n->rounded = compositor.CreateShapeVisual();
+		n->shape.Children().InsertAtTop(n->rounded);
 		n->surface = compositor.CreateVisualSurface();
 		n->surface.SourceVisual(n->shape);
 
@@ -523,8 +530,11 @@ void BlurBackdrop::updateShape() {
 	auto compositor = qs::windows::compositor();
 	auto children = n->shape.Children();
 
+	// The rounded rects stand in for the region, which steps round corners in whole pixels.
+	auto rounded = !this->rounded.isEmpty();
+
 	size_t i = 0;
-	for (const auto& rect: this->region) {
+	for (const auto& rect: rounded ? QRegion() : this->region) {
 		if (i == n->rects.size()) {
 			auto sprite = compositor.CreateSpriteVisual();
 			sprite.Brush(n->white);
@@ -540,6 +550,27 @@ void BlurBackdrop::updateShape() {
 
 	for (; i < n->rects.size(); i++) {
 		n->rects[i].IsVisible(false);
+	}
+
+	auto shapes = n->rounded.Shapes();
+	shapes.Clear();
+
+	size_t j = 0;
+	for (const auto& shape: this->rounded) {
+		if (j == n->roundedShapes.size()) {
+			auto sprite = compositor.CreateSpriteShape(compositor.CreateRoundedRectangleGeometry());
+			sprite.FillBrush(n->white);
+			n->roundedShapes.push_back(sprite);
+		}
+
+		auto& sprite = n->roundedShapes[j++];
+		auto geometry = sprite.Geometry().as<wuc::CompositionRoundedRectangleGeometry>();
+		geometry.Offset({static_cast<float>(shape.rect.x()), static_cast<float>(shape.rect.y())});
+		geometry.Size(
+		    {static_cast<float>(shape.rect.width()), static_cast<float>(shape.rect.height())}
+		);
+		geometry.CornerRadius({static_cast<float>(shape.radius), static_cast<float>(shape.radius)});
+		shapes.Append(sprite);
 	}
 }
 
@@ -690,6 +721,7 @@ void BlurBackdrop::sync() {
 		};
 
 		n->sprite.Size(size);
+		n->rounded.Size(size);
 		n->surface.SourceSize(size);
 		n->width = width;
 		n->height = height;
