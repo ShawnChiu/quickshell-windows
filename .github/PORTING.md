@@ -80,7 +80,8 @@ Types without platform-specific code are not listed.
 |---|---|---|
 | `IdleInhibitor` | Works | Keeps the display on and the system awake while `enabled`. |
 | `IdleMonitor` | Works | `isIdle` after `timeout` seconds without keyboard or mouse input. |
-| `Hwnd` | Works | `activate`, `close` and `processId` for a window by handle, as komorebi reports them. |
+| `Hwnd` | Works | `activate`, `close`, `processId`, `setOpacity`, `setBorderColor` and `resetBorderColor` for a window by handle, as komorebi reports them. |
+| `WindowRects` | Works | Where other programs' windows are on a screen, by handle. Tested with a single monitor only. |
 | `Monitor` | Works | `deviceName` of a screen, as window managers report them. Tested with a single monitor only. |
 | `BlurBehind` | Works | Stays blurred while the window is unfocused. With `xray` it shows the blurred wallpaper. |
 | `WindowBlur` | Works | `BlurBehind` for another program's window, by handle. Tested with a single monitor only. |

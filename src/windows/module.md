@@ -62,8 +62,8 @@ Windows' own blur.
 
 Windows has no compositor a shell can extend, so what niri does to other windows through window
 rules is done from outside them. @@WindowRects follows where they are, @@Hwnd.setOpacity() fades
-them, and @@WindowBlur blurs what is behind them. With @@WindowBlur.xray that is the blurred
-wallpaper, as with niri's xray.
+them, @@Hwnd.setBorderColor() colours their borders, and @@WindowBlur blurs what is behind them.
+With @@WindowBlur.xray that is the blurred wallpaper, as with niri's xray.
 
 ```qml
 WindowBlur {

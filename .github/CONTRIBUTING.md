@@ -23,6 +23,8 @@ Quickshell needs it to build, run or be useful on Windows:
 - platform backends (panels, AppBar, input, IPC over named pipes, config lookup)
 - `Quickshell.Windows` types for things QML cannot reach on its own (window handles, monitors,
   idle, blur, power, audio, media)
+- effects on another program's window, given its handle, that QML cannot apply on its own
+  (opacity, border color, blur). The config decides which windows get them.
 - adapters from upstream modules to `Quickshell.Windows` types, when the two map closely and
   gaps can be reported honestly (for example through `can*` properties)
 - inert stubs of Linux-only modules, so imports in shared configs resolve. Stubs do nothing;
@@ -35,6 +37,8 @@ Things that do not belong here:
 - Anything a config can do in QML on its own. This includes **window manager integrations**
   (komorebi, GlazeWM, ...): they already expose IPC, which a config can reach with `Socket` and
   `Process`. Publish them as a separate QML module.
+- Moving, resizing or arranging other programs' windows, which is the window manager's job, and
+  rules for which windows get an effect, which are the config's.
 - New types for what configs already do through commands on Linux (reading system info, power
   actions, clipboard history, package updates). Configs do the same on Windows with Windows
   commands.
