@@ -27,7 +27,9 @@
 #include <qcolor.h>
 #include <qdatetime.h>
 #include <qfileinfo.h>
+#include <qhash.h>
 #include <qimage.h>
+#include <qlist.h>
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qnamespace.h>
@@ -324,6 +326,43 @@ QImage blurWallpaper(const QImage& wallpaper, const BlurParams& params) {
 	return result;
 }
 
+// The tint over the blur, dithered by one 8-bit step: under a nearly opaque tint the blur's
+// own noise falls below a step and its gradients band.
+QImage tintWallpaper(const QImage& blurred, QRgb tint) {
+	auto width = blurred.width();
+	auto height = blurred.height();
+	auto alpha = static_cast<float>(qAlpha(tint)) / 255;
+	auto keep = 1 - alpha;
+	const std::array<float, 3> over = {
+	    static_cast<float>(qRed(tint)) * alpha,
+	    static_cast<float>(qGreen(tint)) * alpha,
+	    static_cast<float>(qBlue(tint)) * alpha,
+	};
+
+	auto result = QImage(width, height, QImage::Format_ARGB32_Premultiplied);
+	for (auto y = 0; y != height; y++) {
+		const auto* src = reinterpret_cast<const QRgb*>(blurred.constScanLine(y)); // NOLINT
+		auto* dst = reinterpret_cast<QRgb*>(result.scanLine(y));                   // NOLINT
+		auto in = std::span(src, static_cast<size_t>(width));
+		auto out = std::span(dst, static_cast<size_t>(width));
+
+		for (auto x = 0; x != width; x++) {
+			auto pixel = in[static_cast<size_t>(x)];
+			auto n = hash12(static_cast<float>(x) + 0.5f, static_cast<float>(height - y) - 0.5f) - 0.5f;
+
+			auto channel = [&](int c, size_t i) {
+				auto v = (static_cast<float>(c) * keep) + over[i] + n;
+				return std::clamp(static_cast<int>(std::round(v)), 0, 255);
+			};
+
+			out[static_cast<size_t>(x)] =
+			    qRgb(channel(qRed(pixel), 0), channel(qGreen(pixel), 1), channel(qBlue(pixel), 2));
+		}
+	}
+
+	return result;
+}
+
 QRect toQRect(const RECT& r) { return {r.left, r.top, r.right - r.left, r.bottom - r.top}; }
 
 // Every attached monitor's wallpaper, from the API Windows itself uses.
@@ -392,14 +431,19 @@ const wchar_t* windowClass();
 } // namespace
 
 struct WallpaperBlurService::Native {
-	struct Monitor {
-		MonitorWallpaper wallpaper;
-		BlurParams params;
+	struct Layer {
 		// Kept to draw again when the rendering device is replaced.
-		QImage blurred;
+		QImage image;
 		wuc::CompositionDrawingSurface surface {nullptr};
 		// What backdrops are handed, see WallpaperBlurService::surface.
 		wuc::ICompositionSurface source {nullptr};
+	};
+
+	struct Monitor {
+		MonitorWallpaper wallpaper;
+		BlurParams params;
+		Layer blurred;
+		QHash<QRgb, Layer> tinted;
 	};
 
 	// Gets setting changes, which only top level windows do.
@@ -407,6 +451,8 @@ struct WallpaperBlurService::Native {
 	QTimer poll;
 	std::vector<Monitor> monitors;
 	quint64 generation = 0;
+	// Retained tints and how many backdrops use each.
+	QHash<QRgb, qint32> tints;
 
 	winrt::com_ptr<ID3D11Device> d3dDevice;
 	winrt::com_ptr<ID2D1Device> d2dDevice;
@@ -416,7 +462,8 @@ struct WallpaperBlurService::Native {
 
 	bool createDevice();
 	bool ensureGraphicsDevice();
-	void draw(Monitor& monitor);
+	// Whether the layer got its first surface.
+	bool draw(Layer& layer);
 	void drawAll();
 };
 
@@ -516,29 +563,30 @@ bool WallpaperBlurService::Native::ensureGraphicsDevice() {
 	return true;
 }
 
-void WallpaperBlurService::Native::draw(Monitor& monitor) {
-	if (monitor.blurred.isNull() || !this->ensureGraphicsDevice()) return;
+bool WallpaperBlurService::Native::draw(Layer& layer) {
+	if (layer.image.isNull() || !this->ensureGraphicsDevice()) return false;
 
+	auto added = !layer.surface;
 	auto size = winrt::Windows::Foundation::Size {
-	    static_cast<float>(monitor.blurred.width()),
-	    static_cast<float>(monitor.blurred.height()),
+	    static_cast<float>(layer.image.width()),
+	    static_cast<float>(layer.image.height()),
 	};
 
 	auto tryDraw = [&]() -> HRESULT {
-		if (!monitor.surface) {
-			monitor.surface = this->graphicsDevice.CreateDrawingSurface(
+		if (!layer.surface) {
+			layer.surface = this->graphicsDevice.CreateDrawingSurface(
 			    size,
 			    winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
 			    winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied
 			);
-			monitor.source = monitor.surface.as<wuc::ICompositionSurface>();
-		} else if (monitor.surface.Size() != size) {
-			monitor.surface.Resize(
+			layer.source = layer.surface.as<wuc::ICompositionSurface>();
+		} else if (layer.surface.Size() != size) {
+			layer.surface.Resize(
 			    {.Width = static_cast<int32_t>(size.Width), .Height = static_cast<int32_t>(size.Height)}
 			);
 		}
 
-		auto interop = monitor.surface.as<abi_wuc::ICompositionDrawingSurfaceInterop>();
+		auto interop = layer.surface.as<abi_wuc::ICompositionDrawingSurfaceInterop>();
 
 		winrt::com_ptr<ID2D1DeviceContext> context;
 		POINT offset;
@@ -546,7 +594,7 @@ void WallpaperBlurService::Native::draw(Monitor& monitor) {
 		    interop->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext), context.put_void(), &offset);
 		if (FAILED(hr)) return hr;
 
-		const auto& image = monitor.blurred;
+		const auto& image = layer.image;
 		winrt::com_ptr<ID2D1Bitmap> bitmap;
 		hr = context->CreateBitmap(
 		    D2D1::SizeU(image.width(), image.height()),
@@ -578,7 +626,7 @@ void WallpaperBlurService::Native::draw(Monitor& monitor) {
 
 		// A lost device is replaced once, as the docs advise.
 		if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-			if (!this->createDevice()) return;
+			if (!this->createDevice()) return false;
 
 			auto interop = this->graphicsDevice.as<abi_wuc::ICompositionGraphicsDeviceInterop>();
 			winrt::check_hresult(interop->SetRenderingDevice(this->d2dDevice.get()));
@@ -590,10 +638,15 @@ void WallpaperBlurService::Native::draw(Monitor& monitor) {
 		qCWarning(logWallpaperBlur) << "Could not draw the blurred wallpaper:"
 		                            << QString::fromWCharArray(e.message().c_str());
 	}
+
+	return added && layer.surface;
 }
 
 void WallpaperBlurService::Native::drawAll() {
-	for (auto& monitor: this->monitors) this->draw(monitor);
+	for (auto& monitor: this->monitors) {
+		this->draw(monitor.blurred);
+		for (auto& layer: monitor.tinted) this->draw(layer);
+	}
 }
 
 WallpaperBlurService::WallpaperBlurService(): native(std::make_unique<Native>()) {
@@ -660,12 +713,84 @@ void WallpaperBlurService::setNoise(qreal noise) {
 	emit this->noiseChanged();
 }
 
-void* WallpaperBlurService::surface(const QRect& monitor) {
+void* WallpaperBlurService::surface(const QRect& monitor, QRgb tint) {
+	tint = normalTint(tint);
+
 	for (const auto& m: this->native->monitors) {
-		if (m.wallpaper.rect == monitor && m.source) return winrt::get_abi(m.source);
+		if (m.wallpaper.rect != monitor) continue;
+
+		if (tint == 0) return m.blurred.source ? winrt::get_abi(m.blurred.source) : nullptr;
+
+		auto layer = m.tinted.constFind(tint);
+		if (layer == m.tinted.cend() || !layer->source) return nullptr;
+		return winrt::get_abi(layer->source);
 	}
 
 	return nullptr;
+}
+
+void WallpaperBlurService::retainTint(QRgb tint) {
+	tint = normalTint(tint);
+	if (tint == 0) return;
+	if (this->native->tints[tint]++ == 0) this->tintAll(tint);
+}
+
+void WallpaperBlurService::releaseTint(QRgb tint) {
+	tint = normalTint(tint);
+	auto* n = this->native.get();
+	auto count = n->tints.find(tint);
+	if (count == n->tints.end() || --*count != 0) return;
+
+	// Later, so a reload that retains it again keeps the surfaces.
+	QTimer::singleShot(0, this, [this, tint] {
+		auto* n = this->native.get();
+		auto count = n->tints.find(tint);
+		if (count == n->tints.end() || *count != 0) return;
+
+		n->tints.erase(count);
+		for (auto& monitor: n->monitors) monitor.tinted.remove(tint);
+	});
+}
+
+void WallpaperBlurService::tintAll(QRgb tint) {
+	std::vector<std::pair<QRect, QImage>> blurred;
+	for (const auto& monitor: this->native->monitors) {
+		if (!monitor.blurred.image.isNull()) {
+			blurred.emplace_back(monitor.wallpaper.rect, monitor.blurred.image);
+		}
+	}
+
+	if (blurred.empty()) return;
+
+	QThreadPool::globalInstance()->start([this, tint, blurred = std::move(blurred)] {
+		std::vector<std::pair<QRect, QImage>> results;
+		for (const auto& [rect, image]: blurred) {
+			results.emplace_back(rect, tintWallpaper(image, tint));
+		}
+
+		QTimer::singleShot(0, this, [this, tint, blurred, results = std::move(results)] {
+			auto* n = this->native.get();
+			if (!n->tints.contains(tint)) return;
+
+			auto added = false;
+			for (size_t i = 0; i != results.size(); i++) {
+				for (auto& monitor: n->monitors) {
+					// A newer blur tints it again.
+					if (monitor.wallpaper.rect != results[i].first
+					    || monitor.blurred.image.cacheKey() != blurred[i].second.cacheKey())
+					{
+						continue;
+					}
+
+					auto& layer = monitor.tinted[tint];
+					layer.image = results[i].second;
+					added |= n->draw(layer);
+				}
+			}
+
+			if (added) emit this->surfacesChanged();
+		});
+	});
 }
 
 void WallpaperBlurService::scheduleUpdate() {
@@ -734,10 +859,20 @@ void WallpaperBlurService::update() {
 	auto generation = ++n->generation;
 	qCDebug(logWallpaperBlur) << "Blurring the wallpaper of" << stale.size() << "monitors";
 
-	QThreadPool::globalInstance()->start([this, generation, params, stale = std::move(stale)] {
-		std::vector<std::pair<MonitorWallpaper, QImage>> results;
+	auto tints = n->tints.keys();
+
+	QThreadPool::globalInstance()->start([this, generation, params, tints, stale = std::move(stale)] {
+		struct Result {
+			MonitorWallpaper wallpaper;
+			QImage blurred;
+			QHash<QRgb, QImage> tinted;
+		};
+
+		std::vector<Result> results;
 		for (const auto& wallpaper: stale) {
-			results.emplace_back(wallpaper, blurWallpaper(drawWallpaper(wallpaper), params));
+			auto& result =
+			    results.emplace_back(wallpaper, blurWallpaper(drawWallpaper(wallpaper), params));
+			for (auto tint: tints) result.tinted[tint] = tintWallpaper(result.blurred, tint);
 		}
 
 		QTimer::singleShot(0, this, [this, generation, params, results = std::move(results)] {
@@ -746,18 +881,36 @@ void WallpaperBlurService::update() {
 			if (generation != n->generation) return;
 
 			auto added = false;
-			for (const auto& [wallpaper, image]: results) {
+			std::vector<QRgb> untinted;
+			for (const auto& result: results) {
 				for (auto& monitor: n->monitors) {
-					if (monitor.wallpaper.rect != wallpaper.rect) continue;
+					if (monitor.wallpaper.rect != result.wallpaper.rect) continue;
 
-					added |= !monitor.surface;
-					monitor.wallpaper = wallpaper;
+					monitor.wallpaper = result.wallpaper;
 					monitor.params = params;
-					monitor.blurred = image;
-					n->draw(monitor);
+					monitor.blurred.image = result.blurred;
+					added |= n->draw(monitor.blurred);
+
+					monitor.tinted.removeIf([&](const std::pair<const QRgb&, Native::Layer&>& layer) {
+						return !n->tints.contains(layer.first);
+					});
+
+					for (auto tint: n->tints.keys()) {
+						auto image = result.tinted.constFind(tint);
+						if (image == result.tinted.cend()) {
+							// Retained while this blur was underway.
+							if (std::ranges::find(untinted, tint) == untinted.end()) untinted.push_back(tint);
+							continue;
+						}
+
+						auto& layer = monitor.tinted[tint];
+						layer.image = *image;
+						added |= n->draw(layer);
+					}
 				}
 			}
 
+			for (auto tint: untinted) this->tintAll(tint);
 			if (added) emit this->surfacesChanged();
 		});
 	});

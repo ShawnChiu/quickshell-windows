@@ -5,6 +5,7 @@
 #include <qobject.h>
 #include <qqmlintegration.h>
 #include <qrect.h>
+#include <qrgb.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
 
@@ -34,7 +35,15 @@ public:
 	// The blurred wallpaper of the monitor whose rect, in physical pixels, is `monitor`, as a
 	// winrt::Windows::UI::Composition::ICompositionSurface ABI pointer. Null until the first blur
 	// of it is done. The pointer stays valid while the monitor does.
-	void* surface(const QRect& monitor);
+	//
+	// A tint other than 0 (unpremultiplied, see normalTint) gives the blur with the tint laid
+	// over it and dithered once at the end, while the tint is retained.
+	void* surface(const QRect& monitor, QRgb tint = 0);
+	void retainTint(QRgb tint);
+	void releaseTint(QRgb tint);
+
+	// 0 for a tint with no alpha, so every clear tint means the plain blur.
+	static QRgb normalTint(QRgb tint) { return qAlpha(tint) == 0 ? 0 : tint; }
 
 	// Win32 and composition state, see wallpaper_blur.cpp.
 	struct Native;
@@ -52,6 +61,7 @@ private:
 
 	void scheduleUpdate();
 	void update();
+	void tintAll(QRgb tint);
 
 	qint32 mPasses = 3;
 	qreal mOffset = 3;

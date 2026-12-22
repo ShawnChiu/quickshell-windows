@@ -18,6 +18,7 @@
 // clang-format on
 
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <cwchar>
 #include <memory>
@@ -37,6 +38,7 @@
 #include <qobject.h>
 #include <qrect.h>
 #include <qregion.h>
+#include <qrgb.h>
 #include <qtimer.h>
 #include <qtypes.h>
 #include <qwindow.h>
@@ -311,6 +313,7 @@ BlurBackdrop::BlurBackdrop(QWindow* window)
 
 BlurBackdrop::~BlurBackdrop() { // NOLINT(bugprone-exception-escape)
 	this->onSurfaceDestroyed();
+	WallpaperBlurService::instance()->releaseTint(this->retainedTint);
 
 	auto* n = this->native.get();
 	if (n->batterySaverNotify) UnregisterPowerSettingNotification(n->batterySaverNotify);
@@ -370,7 +373,26 @@ void BlurBackdrop::setXray(bool xray) {
 		QObject::disconnect(WallpaperBlurService::instance(), nullptr, this, nullptr);
 	}
 
+	this->retainTint();
 	this->updateBrush();
+}
+
+void BlurBackdrop::setTint(QRgb tint) {
+	tint = WallpaperBlurService::normalTint(tint);
+	if (tint == this->tint) return;
+	this->tint = tint;
+	this->retainTint();
+	this->updateBrush();
+}
+
+void BlurBackdrop::retainTint() {
+	auto tint = this->xray ? this->tint : 0;
+	if (tint == this->retainedTint) return;
+
+	auto* service = WallpaperBlurService::instance();
+	service->retainTint(tint);
+	service->releaseTint(this->retainedTint);
+	this->retainedTint = tint;
 }
 
 void BlurBackdrop::claim(QObject* owner) { this->owner = owner; }
@@ -545,8 +567,20 @@ void BlurBackdrop::updateBrush() {
 		if (n->opaque) {
 			auto light = readPersonalize(L"AppsUseLightTheme", 0) != 0;
 			// The solid backgrounds Windows uses for Mica when it is off.
-			auto color = light ? winrt::Windows::UI::Color {.A = 255, .R = 0xf3, .G = 0xf3, .B = 0xf3}
-			                   : winrt::Windows::UI::Color {.A = 255, .R = 0x20, .G = 0x20, .B = 0x20};
+			auto solid = light ? 0xf3 : 0x20;
+
+			auto tint = this->xray ? this->tint : 0;
+			auto alpha = qAlpha(tint);
+			auto over = [&](int c) {
+				return static_cast<uint8_t>(((c * alpha) + (solid * (255 - alpha)) + 127) / 255);
+			};
+
+			auto color = winrt::Windows::UI::Color {
+			    .A = 255,
+			    .R = over(qRed(tint)),
+			    .G = over(qGreen(tint)),
+			    .B = over(qBlue(tint)),
+			};
 			n->mask.Source(compositor.CreateColorBrush(color));
 			return;
 		}
@@ -554,7 +588,14 @@ void BlurBackdrop::updateBrush() {
 		// Until the wallpaper's first blur is done, what is behind is blurred instead.
 		if (this->xray && n->target) {
 			auto monitor = monitorRect(n->target);
-			auto* surface = WallpaperBlurService::instance()->surface(monitor);
+			auto* surface = WallpaperBlurService::instance()->surface(monitor, this->tint);
+
+			// A new tint keeps the old one up until it is drawn.
+			if (!surface && n->xrayBrush && monitor == n->xrayMonitor) {
+				n->mask.Source(n->xrayBrush);
+				return;
+			}
+
 			n->xrayMonitor = monitor;
 
 			if (surface) {

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <qcolor.h>
 #include <qcoreevent.h>
+#include <qnamespace.h>
 #include <qobject.h>
 #include <qpointer.h>
 #include <qqmlintegration.h>
@@ -47,6 +49,10 @@ class BlurBehind: public QObject {
 	/// Show the wallpaper blurred with @@WallpaperBlur's parameters instead of blurring what is
 	/// behind the window. @@radius and @@saturation are then unused. Defaults to false.
 	Q_PROPERTY(bool xray READ xray WRITE setXray NOTIFY xrayChanged);
+	/// Colour laid over the blurred wallpaper with @@xray, before it is dithered, so a translucent
+	/// tint over the blur doesn't band. Drawing the same colour in the window bands where the
+	/// tint is nearly opaque. Unused without @@xray. Defaults to transparent.
+	Q_PROPERTY(QColor tint READ tint WRITE setTint NOTIFY tintChanged);
 	// clang-format on
 	QML_ELEMENT;
 	QML_UNCREATABLE("BlurBehind can only be used as an attached object.");
@@ -69,6 +75,9 @@ public:
 	[[nodiscard]] bool xray() const { return this->mXray; }
 	void setXray(bool xray);
 
+	[[nodiscard]] QColor tint() const { return this->mTint; }
+	void setTint(const QColor& tint);
+
 	static BlurBehind* qmlAttachedProperties(QObject* object);
 
 signals:
@@ -76,6 +85,7 @@ signals:
 	void radiusChanged();
 	void saturationChanged();
 	void xrayChanged();
+	void tintChanged();
 
 private slots:
 	void onWindowConnected();
@@ -93,6 +103,7 @@ private:
 	qreal mRadius = 30;
 	qreal mSaturation = 1.25;
 	bool mXray = false;
+	QColor mTint = Qt::transparent;
 };
 
 } // namespace qs::windows

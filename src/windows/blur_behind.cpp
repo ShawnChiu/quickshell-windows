@@ -1,5 +1,6 @@
 #include "blur_behind.hpp"
 
+#include <qcolor.h>
 #include <qnamespace.h>
 #include <qnumeric.h>
 #include <qobject.h>
@@ -116,6 +117,13 @@ void BlurBehind::setXray(bool xray) {
 	emit this->xrayChanged();
 }
 
+void BlurBehind::setTint(const QColor& tint) {
+	if (tint == this->mTint) return;
+	this->mTint = tint;
+	this->updateRegion();
+	emit this->tintChanged();
+}
+
 void BlurBehind::onRegionDestroyed() {
 	this->mRegion = nullptr;
 	this->updateRegion();
@@ -150,6 +158,7 @@ void BlurBehind::onWindowPolished() {
 	backdrop->setRadius(this->mRadius * scale);
 	backdrop->setSaturation(this->mSaturation);
 	backdrop->setXray(this->mXray);
+	backdrop->setTint(this->mTint.rgba());
 	backdrop->setRegion(region);
 }
 

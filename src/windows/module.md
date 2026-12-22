@@ -41,6 +41,9 @@ With @@BlurBehind.xray the window shows the desktop wallpaper blurred instead, a
 does. The wallpaper is blurred once per monitor with the parameters in @@WallpaperBlur, so
 every xray window shows the same image and windows that meet show no seam.
 
+Put a translucent tint over an xray blur in @@BlurBehind.tint rather than in the window's own
+colour. Drawn by the window, a nearly opaque tint bands in rings.
+
 ```qml
 PanelWindow {
   id: root

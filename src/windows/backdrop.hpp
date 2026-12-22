@@ -6,6 +6,7 @@
 #include <qobject.h>
 #include <qpointer.h>
 #include <qregion.h>
+#include <qrgb.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
 #include <qwindow.h>
@@ -36,6 +37,8 @@ public:
 	// Shows the monitor's blurred wallpaper (WallpaperBlurService) instead of blurring what is
 	// behind. Radius and saturation are then the wallpaper's.
 	void setXray(bool xray);
+	// Unpremultiplied, laid over the xray blur. Unused without xray.
+	void setTint(QRgb tint);
 
 	// Keeps the backdrop until the owner releases it. A reload claims it again before the
 	// release takes effect, so the blur stays up across the reload.
@@ -60,6 +63,7 @@ private:
 	void updateShape();
 	void updateBrush();
 	void updateXrayOffset();
+	void retainTint();
 
 	QWindow* window;
 	QPointer<QObject> owner;
@@ -67,6 +71,9 @@ private:
 	qreal radius = 0;
 	qreal saturation = 1;
 	bool xray = false;
+	QRgb tint = 0;
+	// The tint retained from WallpaperBlurService.
+	QRgb retainedTint = 0;
 
 	std::unique_ptr<Native> native;
 };
