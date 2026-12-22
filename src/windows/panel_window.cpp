@@ -144,7 +144,16 @@ bool WinPanelEventFilter::eventFilter(QObject* watched, QEvent* event) {
 		auto* surfaceEvent = static_cast<QPlatformSurfaceEvent*>(event); // NOLINT
 
 		switch (surfaceEvent->surfaceEventType()) {
-		case QPlatformSurfaceEvent::SurfaceCreated: emit this->surfaceCreated(); break;
+		case QPlatformSurfaceEvent::SurfaceCreated: {
+			// Explorer can take a window that covers the screen for a fullscreen program, and has
+			// AppBars step behind it. A panel never is one, but may well be a wallpaper.
+			// See the remarks of ITaskbarList2::MarkFullscreenWindow.
+			auto* window = static_cast<QWindow*>(watched);                  // NOLINT
+			auto* hwnd = reinterpret_cast<HWND>(window->winId());           // NOLINT
+			SetPropW(hwnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE)); // NOLINT
+			emit this->surfaceCreated();
+			break;
+		}
 		case QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed:
 			emit this->surfaceAboutToBeDestroyed();
 			break;
