@@ -1,5 +1,6 @@
 #pragma once
 
+#include <qcolor.h>
 #include <qobject.h>
 #include <qqmlintegration.h>
 #include <qtmetamacros.h>
@@ -36,6 +37,18 @@ public:
 	///
 	/// [SetLayeredWindowAttributes]: https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes
 	Q_INVOKABLE static bool setOpacity(qint64 hwnd, qreal opacity);
+	/// Colours the border Windows 11 draws round the window ([DWMWA_BORDER_COLOR]), as window
+	/// managers draw a focus ring. The colour is drawn opaque; a fully transparent one removes
+	/// the border. The border is antialiased, follows the window's corners and moves with it.
+	///
+	/// Returns false if Windows refused, as it does for a window of an elevated program unless
+	/// Quickshell is elevated too, and before Windows 11. Borders are given back to Windows when
+	/// Quickshell exits, or by @@resetBorderColor.
+	///
+	/// [DWMWA_BORDER_COLOR]: https://learn.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
+	Q_INVOKABLE static bool setBorderColor(qint64 hwnd, const QColor& color);
+	/// Gives the window's border back to Windows (DWMWA_COLOR_DEFAULT).
+	Q_INVOKABLE static bool resetBorderColor(qint64 hwnd);
 };
 
 } // namespace qs::windows

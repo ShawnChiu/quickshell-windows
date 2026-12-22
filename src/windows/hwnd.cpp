@@ -1,5 +1,7 @@
 #include "hwnd.hpp"
 
+#include <dwmapi.h>
+#include <qcolor.h>
 #include <qcoreapplication.h>
 #include <qminmax.h>
 #include <qnumeric.h>
@@ -40,6 +42,37 @@ void restoreOnExit() {
 	if (connected) return;
 	connected = true;
 	QObject::connect(qApp, &QCoreApplication::aboutToQuit, &restoreLayered);
+}
+
+// From the Windows 11 SDK, which this may build without.
+constexpr DWORD BORDER_COLOR_ATTRIBUTE = 34; // DWMWA_BORDER_COLOR
+constexpr COLORREF COLOR_DEFAULT = 0xFFFFFFFF;
+constexpr COLORREF COLOR_NONE = 0xFFFFFFFE;
+
+constexpr const wchar_t* BORDER_PROP = L"Quickshell.Border";
+
+bool setBorder(HWND window, COLORREF color) {
+	return SUCCEEDED(DwmSetWindowAttribute(window, BORDER_COLOR_ATTRIBUTE, &color, sizeof(color)));
+}
+
+void restoreBorders() {
+	EnumWindows(
+	    [](HWND window, LPARAM) -> BOOL {
+		    if (GetPropW(window, BORDER_PROP)) {
+			    setBorder(window, COLOR_DEFAULT);
+			    RemovePropW(window, BORDER_PROP);
+		    }
+		    return TRUE;
+	    },
+	    0
+	);
+}
+
+void restoreBordersOnExit() {
+	static auto connected = false; // NOLINT
+	if (connected) return;
+	connected = true;
+	QObject::connect(qApp, &QCoreApplication::aboutToQuit, &restoreBorders);
 }
 
 } // namespace
@@ -97,6 +130,26 @@ bool HwndActions::setOpacity(qint64 hwnd, qreal opacity) {
 	// Left layered at 255 instead of unlayered: toggling WS_EX_LAYERED on every focus change
 	// makes flip model windows (Windows Terminal, browsers) flash.
 	return SetLayeredWindowAttributes(window, 0, alpha, LWA_ALPHA) != 0;
+}
+
+bool HwndActions::setBorderColor(qint64 hwnd, const QColor& color) {
+	auto* window = toHwnd(hwnd);
+	if (!IsWindow(window)) return false;
+
+	auto ref = color.alpha() == 0 ? COLOR_NONE : RGB(color.red(), color.green(), color.blue());
+	if (!setBorder(window, ref)) return false;
+
+	SetPropW(window, BORDER_PROP, reinterpret_cast<HANDLE>(1)); // NOLINT
+	restoreBordersOnExit();
+	return true;
+}
+
+bool HwndActions::resetBorderColor(qint64 hwnd) {
+	auto* window = toHwnd(hwnd);
+	if (!IsWindow(window)) return false;
+
+	RemovePropW(window, BORDER_PROP);
+	return setBorder(window, COLOR_DEFAULT);
 }
 
 } // namespace qs::windows
