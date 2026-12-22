@@ -4,6 +4,7 @@ headers = [
 	"idle.hpp",
 	"hwnd.hpp",
 	"window_rects.hpp",
+	"window_blur.hpp",
 	"monitor.hpp",
 	"blur_behind.hpp",
 	"wallpaper_blur.hpp",
@@ -60,38 +61,15 @@ Windows' own blur.
 ## Other programs' windows
 
 Windows has no compositor a shell can extend, so what niri does to other windows through window
-rules is done from outside them. @@WindowRects follows where they are, and @@Hwnd.setOpacity()
-fades them. Placed under them, a @@Quickshell.PanelWindow with `aboveWindows: false` sits
-between the desktop and every window, which with @@BlurBehind.xray puts the blurred wallpaper
-behind faded windows, as niri's xray does.
+rules is done from outside them. @@WindowRects follows where they are, @@Hwnd.setOpacity() fades
+them, and @@WindowBlur blurs what is behind them. With @@WindowBlur.xray that is the blurred
+wallpaper, as with niri's xray.
 
 ```qml
-PanelWindow {
-  id: root
-  anchors { left: true; right: true; top: true; bottom: true }
-  exclusionMode: ExclusionMode.Ignore
-  aboveWindows: false
-  color: "transparent"
-  mask: Region {}
-
-  WindowRects {
-    id: tracked
-    screen: root.screen
-    windows: [someHwnd]
-  }
-
-  Variants {
-    id: shapes
-    model: tracked.rects
-    Region {
-      required property rect modelData
-      x: modelData.x; y: modelData.y
-      width: modelData.width; height: modelData.height
-    }
-  }
-
-  BlurBehind.xray: true
-  BlurBehind.region: Region { regions: shapes.instances }
+WindowBlur {
+  window: someHwnd
+  cornerRadius: 8
+  xray: true
 }
 ```
 

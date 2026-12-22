@@ -22,12 +22,12 @@ struct RoundedRect {
 	bool operator==(const RoundedRect& other) const = default;
 };
 
-// A window of its own, kept just below a Qt window, that blurs what is behind the region with
-// Windows.UI.Composition. The Qt window can't host the blur: Qt composes it with
+// A window of its own, kept just below its target, that blurs what is behind the region with
+// Windows.UI.Composition. A Qt window can't host the blur: Qt composes it with
 // DirectComposition, which leaves no room for a visual under its content, and the accent policy
 // blur (SetWindowCompositionAttribute) always covers the whole window.
 //
-// The backdrop is a child of the Qt window, so it survives reloads that reuse the window.
+// The backdrop of a Qt window is its child, so it survives reloads that reuse the window.
 class BlurBackdrop: public QObject {
 	Q_OBJECT;
 
@@ -37,6 +37,9 @@ public:
 
 	// Finds or creates the backdrop of the window.
 	static BlurBackdrop* forWindow(QWindow* window);
+	// Creates a backdrop below another program's window, whose changes aren't seen here: call
+	// sync() on them.
+	static BlurBackdrop* forForeignWindow(quintptr hwnd, QObject* parent);
 
 	// The region in device pixels, relative to the window. Empty hides the backdrop.
 	// `rounded`, when not empty, is the same region as rounded rects, and is drawn in its place
@@ -56,7 +59,7 @@ public:
 	void claim(QObject* owner);
 	void release(QObject* owner);
 
-	// Follows the Qt window's position, stacking and visibility.
+	// Follows the target's position, stacking and visibility.
 	void sync();
 	void updateEffects();
 
@@ -66,7 +69,7 @@ public:
 	struct Native;
 
 private:
-	explicit BlurBackdrop(QWindow* window);
+	explicit BlurBackdrop(QObject* parent);
 
 	void onSurfaceCreated();
 	void onSurfaceDestroyed();
@@ -76,7 +79,8 @@ private:
 	void updateXrayOffset();
 	void retainTint();
 
-	QWindow* window;
+	// Null for another program's window.
+	QWindow* window = nullptr;
 	QPointer<QObject> owner;
 	QRegion region;
 	QList<RoundedRect> rounded;

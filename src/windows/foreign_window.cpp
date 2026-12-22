@@ -20,14 +20,22 @@ HWINEVENTHOOK minimizeHook = nullptr; // NOLINT
 
 void CALLBACK onWinEvent(
     HWINEVENTHOOK /*hook*/,
-    DWORD /*event*/,
+    DWORD event,
     HWND hwnd,
     LONG idObject,
     LONG idChild,
     DWORD /*thread*/,
     DWORD /*time*/
 ) {
-	if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+	if (idChild != CHILDID_SELF || !hwnd) return;
+
+	// Sent for the desktop, the parent of every top level window.
+	if (event == EVENT_OBJECT_REORDER && hwnd == GetDesktopWindow()) {
+		for (auto* listener: listeners()) listener->onRestacked();
+		return;
+	}
+
+	if (idObject != OBJID_WINDOW) return;
 
 	auto handle = reinterpret_cast<quintptr>(hwnd); // NOLINT
 	for (auto* listener: listeners()) listener->onWindowChanged(handle);
@@ -36,8 +44,8 @@ void CALLBACK onWinEvent(
 void installHooks() {
 	if (objectHook) return;
 
-	// EVENT_OBJECT_DESTROY through EVENT_OBJECT_UNCLOAKED covers show, hide, location changes
-	// and cloaking. Out of context, so the callback runs on this thread's message loop.
+	// EVENT_OBJECT_DESTROY through EVENT_OBJECT_UNCLOAKED covers show, hide, restacking, location
+	// changes and cloaking. Out of context, so the callback runs on this thread's message loop.
 	objectHook = SetWinEventHook(
 	    EVENT_OBJECT_DESTROY,
 	    EVENT_OBJECT_UNCLOAKED,

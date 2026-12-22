@@ -216,7 +216,6 @@ wuc::Compositor compositor() {
 
 struct BlurBackdrop::Native {
 	HWND hwnd = nullptr;
-	// The Qt window.
 	HWND target = nullptr;
 	HPOWERNOTIFY batterySaverNotify = nullptr;
 	HPOWERNOTIFY energySaverNotify = nullptr;
@@ -300,20 +299,7 @@ BlurBackdrop::Native::windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 	return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-BlurBackdrop::BlurBackdrop(QWindow* window)
-    : QObject(window)
-    , window(window)
-    , native(std::make_unique<Native>()) {
-	static auto* filter = [] {
-		auto* filter = new TargetEventFilter(); // NOLINT
-		QCoreApplication::instance()->installNativeEventFilter(filter);
-		return filter;
-	}();
-	(void) filter;
-
-	window->installEventFilter(this);
-	if (window->handle()) this->onSurfaceCreated();
-}
+BlurBackdrop::BlurBackdrop(QObject* parent): QObject(parent), native(std::make_unique<Native>()) {}
 
 BlurBackdrop::~BlurBackdrop() { // NOLINT(bugprone-exception-escape)
 	this->onSurfaceDestroyed();
@@ -337,7 +323,24 @@ BlurBackdrop* BlurBackdrop::forWindow(QWindow* window) {
 		return backdrop;
 	}
 
-	return new BlurBackdrop(window);
+	static auto* filter = [] {
+		auto* filter = new TargetEventFilter(); // NOLINT
+		QCoreApplication::instance()->installNativeEventFilter(filter);
+		return filter;
+	}();
+	(void) filter;
+
+	auto* backdrop = new BlurBackdrop(window);
+	backdrop->window = window;
+	window->installEventFilter(backdrop);
+	if (window->handle()) backdrop->onSurfaceCreated();
+	return backdrop;
+}
+
+BlurBackdrop* BlurBackdrop::forForeignWindow(quintptr hwnd, QObject* parent) {
+	auto* backdrop = new BlurBackdrop(parent);
+	backdrop->native->target = reinterpret_cast<HWND>(hwnd); // NOLINT
+	return backdrop;
 }
 
 void BlurBackdrop::setRegion(const QRegion& region, const QList<RoundedRect>& rounded) {
@@ -732,7 +735,15 @@ void BlurBackdrop::sync() {
 		else this->updateXrayOffset();
 	}
 
-	// Into the Qt window's band first: placing it after a topmost window doesn't make it topmost.
+	// Restacking anywhere on the desktop leads here, mostly with nothing to do.
+	RECT current;
+	if (IsWindowVisible(n->hwnd) && GetWindow(n->target, GW_HWNDNEXT) == n->hwnd
+	    && GetWindowRect(n->hwnd, &current) && EqualRect(&current, &rect))
+	{
+		return;
+	}
+
+	// Into the target's band first: placing it after a topmost window doesn't make it topmost.
 	auto topmost = (GetWindowLongPtrW(n->target, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
 	if (topmost != ((GetWindowLongPtrW(n->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0)) {
 		SetWindowPos(
@@ -746,7 +757,7 @@ void BlurBackdrop::sync() {
 		);
 	}
 
-	// Just below the Qt window.
+	// Just below the target.
 	SetWindowPos(
 	    n->hwnd,
 	    n->target,

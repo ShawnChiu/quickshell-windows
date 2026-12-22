@@ -83,6 +83,7 @@ Types without platform-specific code are not listed.
 | `Hwnd` | Works | `activate`, `close` and `processId` for a window by handle, as komorebi reports them. |
 | `Monitor` | Works | `deviceName` of a screen, as window managers report them. Tested with a single monitor only. |
 | `BlurBehind` | Works | Stays blurred while the window is unfocused. With `xray` it shows the blurred wallpaper. |
+| `WindowBlur` | Works | `BlurBehind` for another program's window, by handle. Tested with a single monitor only. |
 | `WallpaperBlur` | Works | Parameters of the xray wallpaper blur, niri's `blur` section. |
 | `PowerManager` | Works | Tested on a desktop only (no battery). |
 | `Audio` | Works | Hot plugging (such as Bluetooth headphones) and renaming endpoints are untested. |

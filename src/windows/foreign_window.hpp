@@ -16,6 +16,8 @@ public:
 
 	// The window moved, resized, showed, hid, minimized, cloaked or closed.
 	virtual void onWindowChanged(quintptr hwnd) = 0;
+	// The z-order of some top level windows changed. Windows doesn't say which.
+	virtual void onRestacked() {}
 };
 
 // False for a window that is hidden, minimized, cloaked or gone.
