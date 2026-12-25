@@ -71,9 +71,9 @@ To run `build\qs.exe` in place, put Qt's `bin` on `PATH`. To install the build i
 scripts\install-windows.ps1
 ```
 
-This installs it into `%LOCALAPPDATA%\Programs\quickshell`, copies Qt's runtime beside it and
-adds its `bin` to the user `PATH`, so `qs` runs without a build environment. `-Prefix` changes
-the location and `-NoPath` leaves `PATH` alone. It does not build.
+This installs it into `%LOCALAPPDATA%\Programs\quickshell`, copies the Qt and Visual C++
+runtimes beside it and adds its `bin` to the user `PATH`, so `qs` runs without a build
+environment. `-Prefix` changes the location and `-NoPath` leaves `PATH` alone. It does not build.
 
 ## Running
 

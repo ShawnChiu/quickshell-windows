@@ -1,6 +1,7 @@
-# Installs the build into a per-user prefix and copies Qt's runtime beside it,
-# so `qs` runs from PATH and at logon without a build environment. Run after
-# building (see .github/README.md); this script does not build.
+# Installs the build into a per-user prefix and copies the Qt and Visual C++
+# runtimes beside it, so `qs` runs from PATH and at logon without a build
+# environment. Run after building (see .github/README.md); this script does not
+# build.
 #
 #   scripts\install-windows.ps1 [-BuildDir <dir>] [-Prefix <dir>] [-NoPath]
 #
@@ -62,7 +63,7 @@ Item {}
 '@
     Invoke-Tool {
         & $windeployqt --qmldir $stub --release --no-translations --no-system-d3d-compiler `
-            --no-opengl-sw (Join-Path $Prefix 'bin\quickshell.exe')
+            --no-compiler-runtime --no-opengl-sw (Join-Path $Prefix 'bin\quickshell.exe')
     }
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with $LASTEXITCODE." }
 }
@@ -71,6 +72,15 @@ finally {
 }
 
 $binDir = Join-Path $Prefix 'bin'
+
+# windeployqt only ships the runtime as vc_redist.x64.exe, which has to be run
+# as administrator. DLLs beside the executable work without installing anything.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$runtime = & $vswhere -latest -products * -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll' |
+    Sort-Object { (Get-Item -LiteralPath $_).VersionInfo.FileVersionRaw } | Select-Object -Last 1
+if (-not $runtime) { throw 'The Visual C++ runtime DLLs were not found in Visual Studio.' }
+Copy-Item -Path (Join-Path (Split-Path $runtime) '*.dll') -Destination $binDir -Force
+
 if (-not $NoPath) {
     $parts = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ })
     if ($parts -notcontains $binDir) {
