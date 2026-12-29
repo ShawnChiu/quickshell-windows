@@ -96,6 +96,7 @@ constexpr UINT_PTR TIMER_ID = 1;
 constexpr UINT TIMER_MS = 100;
 constexpr UINT FORWARD_TIMEOUT_MS = 5000;
 constexpr ULONGLONG EXPLORER_START_MS = 10000;
+constexpr const wchar_t* TASKBAND_PROP = L"TaskbandHWND";
 
 QString processPath(DWORD pid) {
 	auto* process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -204,6 +205,8 @@ public:
 	LRESULT forward(UINT msg, WPARAM wParam, LPARAM lParam);
 	LRESULT forwardAppBar(WPARAM wParam, const COPYDATASTRUCT* data);
 	void checkPosition();
+	void mirrorTaskband() const;
+	[[nodiscard]] bool hasTaskband() const;
 	void takeOver();
 	void yieldToExplorer();
 	void raise();
@@ -233,7 +236,7 @@ void NotifyIconServicePrivate::run() {
 	RegisterClassW(&wc);
 
 	this->hwnd = CreateWindowExW(
-	    WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+	    WS_EX_TOOLWINDOW,
 	    L"Shell_TrayWnd",
 	    nullptr,
 	    WS_POPUP,
@@ -257,7 +260,9 @@ void NotifyIconServicePrivate::run() {
 	ChangeWindowMessageFilterEx(this->hwnd, this->taskbarCreated, MSGFLT_ALLOW, nullptr);
 
 	SetTimer(this->hwnd, TIMER_ID, TIMER_MS, nullptr);
-	if (this->findExplorer()) this->takeOver();
+	this->findExplorer();
+	this->mirrorTaskband();
+	if (this->hasTaskband()) this->takeOver();
 	else this->yieldToExplorer();
 
 	MSG msg;
@@ -287,7 +292,10 @@ LRESULT NotifyIconServicePrivate::handleMessage(UINT msg, WPARAM wParam, LPARAM 
 		// and taking over from them would broadcast back forever.
 		auto* previous = this->explorer;
 		this->explorer = nullptr;
-		if (this->findExplorer() && (this->yielded || this->explorer != previous)) this->takeOver();
+		this->findExplorer();
+		this->mirrorTaskband();
+		if (!this->explorer) return 0;
+		if (this->yielded ? this->hasTaskband() : this->explorer != previous) this->takeOver();
 		return 0;
 	}
 
@@ -408,8 +416,26 @@ LRESULT NotifyIconServicePrivate::forwardAppBar(WPARAM wParam, const COPYDATASTR
 	return result;
 }
 
+// ITaskbarList looks for this property on the first tray window that it finds, and fails without
+// it, so no program could show its progress on the taskbar. Explorer sets it some time after it has
+// made its own window.
+void NotifyIconServicePrivate::mirrorTaskband() const {
+	auto* taskband = this->explorer ? GetPropW(this->explorer, TASKBAND_PROP) : nullptr;
+	if (taskband == GetPropW(this->hwnd, TASKBAND_PROP)) return;
+
+	if (taskband) SetPropW(this->hwnd, TASKBAND_PROP, taskband);
+	else RemovePropW(this->hwnd, TASKBAND_PROP);
+}
+
+bool NotifyIconServicePrivate::hasTaskband() const {
+	return GetPropW(this->hwnd, TASKBAND_PROP) != nullptr;
+}
+
 void NotifyIconServicePrivate::checkPosition() {
-	if (!this->findExplorer()) {
+	auto* explorer = this->findExplorer();
+	this->mirrorTaskband();
+
+	if (!explorer) {
 		if (!this->yielded) this->yieldToExplorer();
 		this->explorerFoundAt = 0;
 		return;
