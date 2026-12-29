@@ -100,7 +100,19 @@ QIODevice* Socket::ioDevice() const { return this->socket; }
 void Socket::connectPathSocket() {
 	if (!this->mPath.isEmpty()) {
 		auto* socket = new QLocalSocket();
+#ifdef Q_OS_WIN
+		// Qt puts the path behind \\.\pipe\. Opening a pipe forgives the doubled separator that /run/x
+		// makes there, but waiting for a busy one doesn't: it blocks for 5 seconds however soon it is
+		// free.
+		auto name = this->mPath;
+		if (name.startsWith('/')) {
+			while (name.startsWith('/')) name.remove(0, 1);
+			name.prepend(R"(\\.\pipe\)");
+		}
+		socket->setServerName(name);
+#else
 		socket->setServerName(this->mPath);
+#endif
 		this->setSocket(socket);
 		this->socket->connectToServer(QIODevice::ReadWrite);
 	}
